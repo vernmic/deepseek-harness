@@ -20,6 +20,7 @@ export {
   sandboxDenialMarker,
   sandboxPermissionsDescription,
   validateEscalationArgs,
+  workspaceReadOnlyMarker,
 } from './escalation.ts'
 export type {
   EscalationApproval,
@@ -148,6 +149,13 @@ export interface ConfinedArgv {
    * command never ran, while denial means confinement worked and blocked it.
    */
   runnerFailureRules: readonly RunnerFailureRule[]
+  /**
+   * Set when a `workspace-write` execution runs without write access to the
+   * workspace because the host refused the grant. The confinement is stricter
+   * than requested; consumers report it so a failed write is not mistaken for
+   * a command failure.
+   */
+  workspaceReadOnly?: true
 }
 
 /**

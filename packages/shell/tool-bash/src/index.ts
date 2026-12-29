@@ -204,6 +204,7 @@ function canonicalBashResult(result: ShellRunResult, cwd: string) {
         denied: result.sandbox.denied,
         ...result.sandbox.enforcement !== undefined ? { enforcement: result.sandbox.enforcement } : {},
         ...result.sandbox.runnerFailed !== undefined ? { runnerFailed: result.sandbox.runnerFailed } : {},
+        ...result.sandbox.workspaceReadOnly !== undefined ? { workspaceReadOnly: result.sandbox.workspaceReadOnly } : {},
       },
     } : {},
   }
@@ -556,6 +557,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                     denied: { type: 'boolean', required: true },
                     enforcement: { type: 'string' },
                     runnerFailed: { type: 'boolean' },
+                    workspaceReadOnly: { type: 'boolean' },
                     remote: { type: 'boolean' },
                   },
                 },

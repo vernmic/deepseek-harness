@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os'
 import koffi from 'koffi'
 
 import type { NativePtr, Win32Bindings } from '../src/ffi.ts'
-import { AclWriteGrant } from '../src/index.ts'
+import { Win32Error } from '@deepseek-ai/dsh-win32-process'
+import { AclWriteGrant, isGrantAccessDenied } from '../src/index.ts'
 
 const PVOID = koffi.pointer('void')
 
@@ -145,5 +146,26 @@ describe('AclWriteGrant failure paths', () => {
     expect(() => AclWriteGrant.create('S-1-4-42-42', api)).toThrow(/CreateWellKnownSid/)
     expect(localFree).toHaveBeenCalledTimes(2)
     expect(localFree).toHaveBeenCalledWith(42n)
+  })
+})
+
+describe('isGrantAccessDenied', () => {
+  it('accepts only an access denial of the descriptor edit itself', () => {
+    const { api } = grantThenFailApi()
+    api.setNamedSecurityInfoW = vi.fn(() => 5)
+    const grant = AclWriteGrant.create('S-1-4-1-2', api)
+    let refusal: unknown
+    try {
+      grant.add(tmpdir(), true)
+    } catch (error) {
+      refusal = error
+    }
+    expect(refusal).toBeInstanceOf(Win32Error)
+    expect(isGrantAccessDenied(refusal)).toBe(true)
+
+    expect(isGrantAccessDenied(new Win32Error('SetNamedSecurityInfoW', 1307))).toBe(false)
+    expect(isGrantAccessDenied(new Win32Error('GetNamedSecurityInfoW', 5))).toBe(false)
+    expect(isGrantAccessDenied(new Win32Error('CreateFileW', 5))).toBe(false)
+    expect(isGrantAccessDenied(new Error('SetNamedSecurityInfoW failed (Win32 5)'))).toBe(false)
   })
 })

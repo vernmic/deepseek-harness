@@ -44,6 +44,7 @@ Load the sandbox service and mount the provider; the defaults below are the sele
 |---|---|---|
 | `runnerCommand` | `[]` | Custom runner argv; bwrap-compatible profile arguments are appended, full enforcement is asserted, and built-in selection and probes are skipped |
 | `runnerFailureSignatures` | `[]` | Case-insensitive stderr substrings identifying the custom runner's own failure dialect; required with `runnerCommand` |
+| `readOnlyWorkspaceFallback` | `true` | On Windows, run Session commands without workspace write access when the current user may not change the workspace's permissions; `false` rejects them |
 | `probeTimeoutMs` | `5,000` | Timeout for each functional probe of a competing runner candidate |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-sandbox-local) is the exhaustive source for every accepted field and its JSDoc.
@@ -59,6 +60,8 @@ With the provider mounted, a command runs under the mode you resolve per call. E
 An unsupported platform or an unusable runner fails closed: `confine()` rejects with `SANDBOX_UNAVAILABLE` and names the runner options for the platform, and the consumer surfaces that error rather than running the command unconfined. A runner that starts but refuses its profile is identified by its fatal stderr signature and exit code, so a broken sandbox is not mistaken for a denied command. The `runnerCommand` override is an operator assertion: it skips functional probes and assumes the configured runner implements the bwrap-compatible profile honestly.
 
 Seatbelt, bwrap, and Landlock include the policy's explicit `additionalWritableRoots` under `workspace-write`. Read-only ignores those grants. Missing paths, non-directories, symlinked directories, and other inspection failures raise `SANDBOX_INVALID_ROOT` before the command starts. The Windows ACL backend does not inspect these extra roots and keeps workspace and private-temp access only. Its per-session preparation rejects with `SandboxPreparationError` before the command starts: `SANDBOX_INVALID_TEMP_ROOT` when the host temp root lies inside the workspace, and `SANDBOX_PREPARATION_FAILED` when a SID, ACL grant, or private temp directory cannot be created, with the `Win32Error` or Node error as `cause` and partial grants rolled back.
+
+One Windows refusal does not reject by default. When the current user lacks `WRITE_DAC` or `WRITE_OWNER` on the workspace, as with a folder that grants only Modify, a `workspace-write` Session command runs confined with its private temp directory writable and no write grant on the workspace. The result carries `workspaceReadOnly: true`, the provider logs one warning per workspace, and the shell tools tell the model about it when a command fails. Every call retries the grant, so repaired permissions take effect without a restart. Set `readOnlyWorkspaceFallback: false` to reject these commands with `SANDBOX_PREPARATION_FAILED` instead.
 
 -----
 
@@ -133,6 +136,7 @@ No direct invalidation; the named consumers own any request-prefix changes.
 These limits define when the provider is a poor fit or needs special operational care. They are current package constraints, not a general platform comparison or a task backlog.
 
 - **Windows extra roots** — Additional directory grants apply to the harness `write` and `edit` tools only. PowerShell, terminals, PTC, and other sandboxed processes retain workspace and private-temp access under `workspace-write`. Extra grants do not change their ACLs or block their execution.
+- **The read-only workspace fallback covers Session calls** — a `workspace-write` call without a Session leaves its grants to the runner, which still fails with exit code 127 when the workspace grant is refused. Only the bash and PowerShell tools report `workspaceReadOnly`; PTC programs and terminals see the operating system's access error.
 - **Windows ACL enforcement is partial** — NTFS hard links alias one file object across workspace and external paths, reads stay unconfined, and a tree another AppContainer tool has ACL'd with a package SID is unreadable to the Low-integrity child. The provider reports `enforcement: 'partial'` rather than overstating that boundary as full.
 - **Landlock may be partial** — older supported kernel ABIs confine only the access classes they expose, reported as `enforcement: 'partial'` rather than overstated as full.
 - **Seatbelt depends on deprecated `sandbox-exec`** — macOS still ships it, but this provider cannot replace or probe that private policy engine if Apple removes it.

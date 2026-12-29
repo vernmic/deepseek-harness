@@ -100,6 +100,17 @@ export function sandboxDenialMarker(mode: SandboxMode): string {
 }
 
 /**
+ * The model-facing notice for a failed `workspace-write` command that ran
+ * without write access to the workspace. It accompanies any failure, because
+ * programs also report refused writes on stdout, where no denial is detected.
+ * @returns the notice line, exactly as the model sees it.
+ */
+export function workspaceReadOnlyMarker(): string {
+  return '[sandbox: the workspace was read-only for this command because the host refused the sandbox write access to it; '
+    + 'if the command needed to write there, treat this as a file access denial]'
+}
+
+/**
  * The same-turn escalation hint that rides a denial when the composition
  * advertises the escalation fields — the nudge lives at the decision point so
  * the sanctioned retry does not depend on the model recalling the tool

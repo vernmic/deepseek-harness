@@ -67,6 +67,11 @@ describe('SSH sandbox provider', () => {
     expect(state.dispatch).toHaveBeenCalledTimes(2)
   })
 
+  it('carries a remote workspace that stayed read-only', async () => {
+    const state = await setup({ ...completeFacts, workspaceReadOnly: true })
+    expect(await state.ctx.sandbox.confine(['true'], policy)).toEqual({ ...confinedFacts, workspaceReadOnly: true })
+  })
+
   it('keeps an absent backend description as undefined after confinement', async () => {
     const state = await setup({ ...completeFacts, backend: null })
     await state.ctx.sandbox.confine(['true'], policy)
@@ -79,6 +84,7 @@ describe('SSH sandbox provider', () => {
     { ...completeFacts, enforcement: 'unknown' },
     { ...completeFacts, runnerFailureRules: [{ fatalSignatures: 1 }] },
     { ...confinedFacts },
+    { ...completeFacts, workspaceReadOnly: false },
     { ...completeFacts, backend: { runner: 'unknown', enforcement: 'full' } },
   ])('refuses malformed backend observations before exposing argv from %j', async (raw) => {
     const state = await setup(raw)

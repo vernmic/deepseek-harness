@@ -166,6 +166,18 @@ describe('helpers (pure)', () => {
 })
 
 describe('SandboxPwshExecutor asynchronous confinement', () => {
+  it('reports a workspace the provider could not make writable on foreground and background results', async () => {
+    const { ctx, executor } = await setup(() => ({ ...passthrough([process.execPath, '-e', '']), workspaceReadOnly: true }))
+    try {
+      const spec = executor.resolve({ command: 'ignored' })
+      const expected = { mode: spec.sandboxPolicy?.mode, denied: false, enforcement: 'full', workspaceReadOnly: true }
+      expect((await run(executor, spec)).sandbox).toEqual(expected)
+      const background = await start(executor, spec)
+      await background.done
+      expect(background.sandbox).toEqual(expected)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('reports caller cancellation when a failed launch result is read after abort', async () => {
     const failure = Object.assign(new Error('launch refused'), { code: 'ENOENT', syscall: 'spawn node', path: 'node' })
     const { ctx, executor } = await setup(() => passthrough(['node']), throwingSubprocessRuntime(failure))

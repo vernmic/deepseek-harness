@@ -16,6 +16,8 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { SandboxPwshExecutor } from '../src/index.ts'
@@ -54,6 +56,8 @@ describe.skipIf(!isWin32 || !pwshAvailable())('pwsh-sandbox real ACL confinement
     escapeFile = join(scratchRoot, 'escaped.txt')
 
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(LocalSandboxProvider, {})
     await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: writableDir })
     await ctx.plugin(LocalSubprocessRuntime)
@@ -120,5 +124,48 @@ describe.skipIf(!isWin32 || !pwshAvailable())('pwsh-sandbox real ACL confinement
     expect(privateTemp?.startsWith(tmpdir())).toBe(true)
     expect(existsSync(privateTemp ?? '')).toBe(false)
     expect(result.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'partial' })
+  }, 60_000)
+
+  it('workspace-write without the right to label the workspace: reads and private temp work, workspace writes are denied until the right is granted', async () => {
+    const modifyOnly = mkdtempSync(join(scratchRoot, 'modify-only-'))
+    writeFileSync(join(modifyOnly, 'readme.txt'), 'readable')
+    const user = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`
+    const icacls = (...args: string[]) => {
+      const result = spawnSync('icacls', [modifyOnly, ...args], { encoding: 'utf8' })
+      if (result.status !== 0) throw new Error(`icacls ${args.join(' ')} failed: ${result.stdout}\n${result.stderr}`)
+    }
+    icacls('/inheritance:r', '/grant:r', `${user}:(OI)(CI)(M)`)
+    const policy: SandboxExecutionPolicy = {
+      mode: 'workspace-write', workspaceRoot: modifyOnly, sessionId: 'modify-only' as NonNullable<SandboxExecutionPolicy['sessionId']>,
+    }
+    const probe = [
+      "'LANGMODE: ' + $ExecutionContext.SessionState.LanguageMode;",
+      `'READ: ' + (Get-Content '${modifyOnly}\\readme.txt');`,
+      `try{Set-Content -Path '${modifyOnly}\\new.txt' -Value ok -ErrorAction Stop;'TARGET-WRITE: OK'}catch{'TARGET-WRITE: DENIED'};`,
+      `try{Remove-Item '${modifyOnly}\\readme.txt' -ErrorAction Stop;'TARGET-DELETE: OK'}catch{'TARGET-DELETE: DENIED'};`,
+      "try{Set-Content -Path (Join-Path $env:TEMP 't.txt') -Value ok -ErrorAction Stop;'TEMP-WRITE: OK'}catch{'TEMP-WRITE: DENIED'};",
+      `try{Set-Content -Path '${escapeFile}' -Value ok -ErrorAction Stop;'ESCAPE-WRITE: OK'}catch{'ESCAPE-WRITE: DENIED'}`,
+    ].join('')
+    const result = await run(executor, executor.resolve({ command: probe, sandboxPolicy: policy }))
+    expect(result.exitCode, `stderr: ${result.stderr.text}`).toBe(0)
+    expect(result.stdout.text.trim().split(/\r?\n/u)).toEqual([
+      'LANGMODE: FullLanguage', 'READ: readable', 'TARGET-WRITE: DENIED', 'TARGET-DELETE: DENIED', 'TEMP-WRITE: OK', 'ESCAPE-WRITE: DENIED',
+    ])
+    expect(result.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'partial', workspaceReadOnly: true })
+
+    const write = { command: `Set-Content -Path '${modifyOnly}\\new.txt' -Value ok`, sandboxPolicy: policy }
+    const denied = await run(executor, executor.resolve(write))
+    expect(denied.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'partial', workspaceReadOnly: true })
+    expect(existsSync(join(modifyOnly, 'new.txt'))).toBe(false)
+
+    const background = await executor.execute({ ...executor.resolve(write), onExpiry: 'none' })
+    await background.done
+    expect(background.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'partial', workspaceReadOnly: true })
+
+    icacls('/grant:r', `${user}:(OI)(CI)(F)`)
+    const granted = await run(executor, executor.resolve(write))
+    expect(granted.exitCode, `stderr: ${granted.stderr.text}`).toBe(0)
+    expect(granted.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'partial' })
+    expect(existsSync(join(modifyOnly, 'new.txt'))).toBe(true)
   }, 60_000)
 })

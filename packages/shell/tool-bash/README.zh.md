@@ -197,7 +197,7 @@ Check the [exit code: N] marker on every bash result; investigate failures befor
 
 #### 模型看到什么
 
-renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 和 stderr 尾部。没有输出时，它精确输出 `(no output)`。条件行精确为 `[output truncated; full output: <path-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]`、`[timed out after <timeoutMs>ms]`、`[stopped: <reason>]`、`[killed by signal: <signal>]` 与 `[exit code: <exitCode>]`；沙箱升权与 runner 故障行原文列于 [`dsh-bash-sandbox`](../bash-sandbox/README.zh.md)。结构化的 `sandbox` 字段带有 `mode`、`denied`、`enforcement`、`runnerFailed`，以及在执行主机上运行的调用所带的 `remote: true`——它标记这些事实由目标机器报告。受限的远程调用渲染同样的拒绝标记与升权提示。
+renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 和 stderr 尾部。没有输出时，它精确输出 `(no output)`。条件行精确为 `[output truncated; full output: <path-or-(unavailable)>]`、`[sandbox: file access denied under <mode> mode]`、`[timed out after <timeoutMs>ms]`、`[stopped: <reason>]`、`[killed by signal: <signal>]` 与 `[exit code: <exitCode>]`；沙箱升权、只读工作区与 runner 故障行原文列于 [`dsh-bash-sandbox`](../bash-sandbox/README.zh.md)。结构化的 `sandbox` 字段带有 `mode`、`denied`、`enforcement`、`runnerFailed`、`workspaceReadOnly`，以及在执行主机上运行的调用所带的 `remote: true`——它标记这些事实由目标机器报告。受限的远程调用渲染同样的拒绝标记与升权提示。
 
 #### Token 影响
 

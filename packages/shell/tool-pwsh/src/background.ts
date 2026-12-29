@@ -7,7 +7,7 @@
  */
 
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
+import { escalationHintMarker, sandboxDenialMarker, workspaceReadOnlyMarker } from '@deepseek-ai/dsh-sandbox'
 import type { ShellProcess, ShellSandboxInfo } from '@deepseek-ai/dsh-shell'
 import type { JobChunk, JobHooks, JobOutcome, JobOutputSource } from '@deepseek-ai/dsh-jobs'
 
@@ -25,21 +25,24 @@ export interface ProcessJobHooks extends JobHooks {
 
 /**
  * Sandbox facts worth the terminal detail: a runner that never ran the
- * command, or a denial (with the escalation hint this composition offers).
+ * command, a denial (with the escalation hint this composition offers), or a
+ * failure without workspace write access.
  * @param sandbox - settled sandbox facts, when this was a confined process.
+ * @param failed - whether the process ended without a zero exit code.
  * @param escalationModes - escalation targets advertised by this composition.
  * @returns the markers to append, oldest first.
  */
-function sandboxNotes(sandbox: ShellSandboxInfo | undefined, escalationModes: readonly SandboxMode[]): string[] {
+function sandboxNotes(sandbox: ShellSandboxInfo | undefined, failed: boolean, escalationModes: readonly SandboxMode[]): string[] {
   if (sandbox?.runnerFailed) {
     return [`[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`]
   }
+  const notes: string[] = []
   if (sandbox?.denied) {
-    const notes = [sandboxDenialMarker(sandbox.mode)]
+    notes.push(sandboxDenialMarker(sandbox.mode))
     if (escalationModes.length > 0) notes.push(escalationHintMarker('command'))
-    return notes
   }
-  return []
+  if (sandbox?.workspaceReadOnly && (sandbox.denied || failed)) notes.push(workspaceReadOnlyMarker())
+  return notes
 }
 
 /**
@@ -62,7 +65,7 @@ export function processOutcome(proc: ShellProcess, escalationModes: readonly San
   const base: JobOutcome = proc.status === 'killed'
     ? { status: 'killed', detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit' }
     : { status: 'completed', detail: `exit code: ${proc.exitCode ?? 0}`, exitCode: proc.exitCode ?? 0 }
-  const notes = sandboxNotes(proc.sandbox, escalationModes)
+  const notes = sandboxNotes(proc.sandbox, proc.exitCode !== 0, escalationModes)
   return notes.length === 0 ? base : { ...base, detail: `${base.detail}; ${notes.join(' ')}` }
 }
 

@@ -23,7 +23,7 @@ import { SandboxPreparationError, SandboxProvider, SandboxUnavailableError, cano
 import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxBackendDescription, SandboxEnforcement, SandboxPolicy, SandboxRunner } from '@deepseek-ai/dsh-sandbox'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
-import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
+import { AclWriteGrant, isGrantAccessDenied, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { BWRAP_DENIAL_SIGNATURES, BWRAP_RUNNER_FAILURE_RULES, bwrapProfileArgs, bwrapRunnerArgv } from '@deepseek-ai/dsh-util-bwrap'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
@@ -66,6 +66,13 @@ export interface Config {
    * covering the executable runner's own failure dialect.
    */
   runnerFailureSignatures?: string[]
+  /**
+   * On Windows, when the current user lacks the right to change the workspace's
+   * permissions, run `workspace-write` Session commands confined with a private
+   * writable temp directory and no workspace write grant. False rejects those
+   * commands with `SANDBOX_PREPARATION_FAILED` before they start.
+   */
+  readOnlyWorkspaceFallback?: boolean
   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
   probeTimeoutMs?: number
 }
@@ -145,6 +152,13 @@ export interface SandboxInternals {
 
 /** The chain's verdict: which runner confines, and how completely it enforces. */
 type SelectedRunner = { runner: SandboxRunner; enforcement: SandboxEnforcement }
+
+/** One runner invocation and the write authority it lacks compared with the requested mode. */
+interface RunnerInvocation {
+  argv: string[]
+  /** Set when `workspace-write` runs without the workspace write grant. */
+  workspaceReadOnly?: true
+}
 
 /** One live session/workspace pair's private temp directory and capability. */
 interface AclTempCapability {
@@ -251,6 +265,7 @@ export class LocalSandboxProvider extends SandboxProvider {
   static Config: z<Config> = z.object({
     runnerCommand: z.array(z.string()).default([]),
     runnerFailureSignatures: z.array(z.string()).default([]),
+    readOnlyWorkspaceFallback: z.boolean().default(true),
     probeTimeoutMs: z.natural().default(5_000),
   })
 
@@ -259,6 +274,7 @@ export class LocalSandboxProvider extends SandboxProvider {
 
   private readonly runnerCommand: string[] | undefined
   private readonly configuredRunnerFailureSignatures: string[]
+  private readonly readOnlyWorkspaceFallback: boolean
   private readonly probeTimeoutMs: number
   /** Cached chain verdict; undefined until the first confined wrap needs it. */
   private selectedRunner: SelectedRunner | 'unavailable' | undefined
@@ -271,6 +287,8 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   private readonly workspaceGrants = new Map<string, AclWriteGrant>()
   private readonly tempCapabilities = new Map<string, AclTempCapability>()
+  /** Workspaces whose refused grant was already logged; every call retries the grant. */
+  private readonly refusedWorkspaces = new Set<string>()
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -290,6 +308,7 @@ export class LocalSandboxProvider extends SandboxProvider {
     }
     this.runnerCommand = runner.length > 0 ? runner : undefined
     this.configuredRunnerFailureSignatures = runnerFailureSignatures
+    this.readOnlyWorkspaceFallback = config.readOnlyWorkspaceFallback as boolean
     this.probeTimeoutMs = config.probeTimeoutMs as number
     assertPositiveFinite('probeTimeoutMs', this.probeTimeoutMs)
     // An operator-supplied runner does not use the ACL backend. The registry
@@ -331,12 +350,13 @@ export class LocalSandboxProvider extends SandboxProvider {
       })
     }
     const selected = this.selectRunner(policy.mode)
-    const runnerArgv = this.runnerArgv(selected.runner, policy)
+    const invocation = this.runnerInvocation(selected.runner, policy)
     return Promise.resolve<ConfinedArgv>({
-      argv: [...runnerArgv, '--', ...argv],
+      argv: [...invocation.argv, '--', ...argv],
       enforcement: selected.enforcement,
       denialSignatures: DENIAL_SIGNATURES[selected.runner],
       runnerFailureRules: RUNNER_FAILURE_RULES[selected.runner],
+      ...invocation.workspaceReadOnly === undefined ? {} : { workspaceReadOnly: invocation.workspaceReadOnly },
     })
   }
 
@@ -364,12 +384,12 @@ export class LocalSandboxProvider extends SandboxProvider {
   }
 
   /** The selected rung's runner invocation (program + profile arguments) for one policy. */
-  private runnerArgv(runner: SelectedRunner['runner'], policy: SandboxPolicy): string[] {
+  private runnerInvocation(runner: SelectedRunner['runner'], policy: SandboxPolicy): RunnerInvocation {
     switch (runner) {
-      case 'bwrap': return bwrapRunnerArgv(policy)
-      case 'landlock': return [this.landlockLauncher(), ...landlockProfileArgs(policy)]
-      case 'seatbelt': return [this.seatbeltExec(), ...seatbeltProfileArgs(policy)]
-      case 'windows-acl': return this.windowsAclRunnerArgv(policy)
+      case 'bwrap': return { argv: bwrapRunnerArgv(policy) }
+      case 'landlock': return { argv: [this.landlockLauncher(), ...landlockProfileArgs(policy)] }
+      case 'seatbelt': return { argv: [this.seatbeltExec(), ...seatbeltProfileArgs(policy)] }
+      case 'windows-acl': return this.windowsAclInvocation(policy)
       default: return assertNever(runner)
     }
   }
@@ -377,34 +397,42 @@ export class LocalSandboxProvider extends SandboxProvider {
   /**
    * Pass both SIDs for managed Windows workspace writes. Without a Session the runner creates its own
    * private temp directory. Additional filesystem grants do not widen process confinement.
+   * The workspace SID stays in the token when its grant was refused: without the matching ACE it confers
+   * no write access, and the runner requires the pair.
    * @param policy - the resolved per-call policy.
    * @returns the runner invocation.
    */
-  private windowsAclRunnerArgv(policy: SandboxPolicy): string[] {
+  private windowsAclInvocation(policy: SandboxPolicy): RunnerInvocation {
     const sessionId = policy.sessionId
     if (sessionId === undefined || policy.mode === 'read-only') {
-      return [
-        ...this.windowsAclRunnerInvocation(),
-        '--workspace', policy.workspaceRoot,
-        '--temp', tmpdir(),
-        '--mode', policy.mode,
-      ]
+      return {
+        argv: [
+          ...this.windowsAclRunnerInvocation(),
+          '--workspace', policy.workspaceRoot,
+          '--temp', tmpdir(),
+          '--mode', policy.mode,
+        ],
+      }
     }
     const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot)
-    return [
-      ...this.windowsAclRunnerInvocation(),
-      '--workspace', policy.workspaceRoot,
-      '--temp', temp.dir,
-      '--mode', policy.mode,
-      '--write-sid', workspaceWriteSid(policy.workspaceRoot),
-      '--temp-write-sid', temp.writeSid,
-    ]
+    return {
+      argv: [
+        ...this.windowsAclRunnerInvocation(),
+        '--workspace', policy.workspaceRoot,
+        '--temp', temp.dir,
+        '--mode', policy.mode,
+        '--write-sid', workspaceWriteSid(policy.workspaceRoot),
+        '--temp-write-sid', temp.writeSid,
+      ],
+      ...this.workspaceGrants.has(policy.workspaceRoot) ? {} : { workspaceReadOnly: true },
+    }
   }
 
   /**
    * Reject a temp root inside the workspace before changing ACLs. Keep the workspace grant but
    * allocate a separate private temp grant per Session and workspace. Roll back partial temp grants
-   * before reporting preparation failures.
+   * before reporting preparation failures. A workspace grant Windows refuses is retried on every call, so
+   * repaired permissions take effect without a restart; until then `workspaceGrants` has no entry for it.
    * @param sessionId - the policy's calling-session identity.
    * @param workspaceRoot - the resolved policy root.
    * @returns the pair's private temp directory and write capability.
@@ -443,10 +471,29 @@ export class LocalSandboxProvider extends SandboxProvider {
         } catch (cleanupError) {
           throw aclPreparationFailure('workspace grant', error, [cleanupError])
         }
-        throw aclPreparationFailure('workspace grant', error)
+        if (!this.readOnlyWorkspaceFallback || !isGrantAccessDenied(error)) throw aclPreparationFailure('workspace grant', error)
+        if (!this.refusedWorkspaces.has(workspaceRoot)) {
+          this.refusedWorkspaces.add(workspaceRoot)
+          this.ctx.logger.warn(
+            `sandbox-local: windows-acl workspace grant refused; confined commands cannot write to ${workspaceRoot} until the current user `
+            + `has full control of it: ${String(error)}`,
+          )
+        }
+        return this.materializeTempCapability(sessionId, workspaceRoot)
       }
       this.workspaceGrants.set(workspaceRoot, grant)
+      this.refusedWorkspaces.delete(workspaceRoot)
     }
+    return this.materializeTempCapability(sessionId, workspaceRoot)
+  }
+
+  /**
+   * Reuse or create the pair's private temp directory and its revocable grant, rolling back a partial one.
+   * @param sessionId - the policy's calling-session identity.
+   * @param workspaceRoot - the resolved policy root.
+   * @returns the pair's private temp directory and write capability.
+   */
+  private materializeTempCapability(sessionId: SessionId, workspaceRoot: string): AclTempCapability {
     const key = JSON.stringify([String(sessionId), workspaceRoot])
     const existing = this.tempCapabilities.get(key)
     if (existing !== undefined) return existing

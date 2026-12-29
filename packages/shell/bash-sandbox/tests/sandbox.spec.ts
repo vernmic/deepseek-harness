@@ -505,6 +505,18 @@ describe('classifyDenial', () => {
 })
 
 describe('result facts', () => {
+  it('reports a workspace the provider could not make writable on foreground and background results', async () => {
+    const { ctx, bash } = await setup({}, () => ({ ...passthrough([process.execPath, '-e', '']), workspaceReadOnly: true }))
+    try {
+      const spec = bash.resolve({ command: 'ignored' })
+      const expected = { mode: spec.sandboxPolicy?.mode, denied: false, enforcement: 'full', workspaceReadOnly: true }
+      expect((await run(bash, spec)).sandbox).toEqual(expected)
+      const background = await start(bash, spec)
+      await background.done
+      expect(background.sandbox).toEqual(expected)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it.each([126, 127])('keeps a successfully launched wrapped child exit %i as an ordinary outcome', async (exitCode) => {
     const { bash } = await setup({}, argv => ({
       argv: ['env', ...argv],

@@ -89,7 +89,7 @@ interface PwshForegroundResult {
   timeoutMs: number
   stdout: { text: string; truncated: boolean; spillPath?: string }
   stderr: { text: string; truncated: boolean; spillPath?: string }
-  sandbox?: { mode: string; denied: boolean; enforcement?: string; runnerFailed?: boolean }
+  sandbox?: { mode: string; denied: boolean; enforcement?: string; runnerFailed?: boolean; workspaceReadOnly?: boolean }
 }
 
 /* jscpd:ignore-start -- minimal mirror of dsh-tool-bash's validation and execute plumbing (Agent Note). */
@@ -199,6 +199,7 @@ function canonicalPwshResult(result: ShellRunResult, cwd: string): PwshForegroun
         denied: result.sandbox.denied,
         ...result.sandbox.enforcement !== undefined ? { enforcement: result.sandbox.enforcement } : {},
         ...result.sandbox.runnerFailed !== undefined ? { runnerFailed: result.sandbox.runnerFailed } : {},
+        ...result.sandbox.workspaceReadOnly !== undefined ? { workspaceReadOnly: result.sandbox.workspaceReadOnly } : {},
       },
     } : {},
   }
@@ -499,6 +500,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                     denied: { type: 'boolean', required: true },
                     enforcement: { type: 'string' },
                     runnerFailed: { type: 'boolean' },
+                    workspaceReadOnly: { type: 'boolean' },
                   },
                 },
               },

@@ -4325,6 +4325,13 @@ export interface Config {
    * covering the executable runner's own failure dialect.
    */
   runnerFailureSignatures?: string[]
+  /**
+   * On Windows, when the current user lacks the right to change the workspace's
+   * permissions, run `workspace-write` Session commands confined with a private
+   * writable temp directory and no workspace write grant. False rejects those
+   * commands with `SANDBOX_PREPARATION_FAILED` before they start.
+   */
+  readOnlyWorkspaceFallback?: boolean
   /** Positive timeout for each functional probe; zero would mean unbounded to Node. */
   probeTimeoutMs?: number
 }

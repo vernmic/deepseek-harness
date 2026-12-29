@@ -5,11 +5,26 @@
  * @module @deepseek-ai/dsh-sandbox-windows-acl/grant
  */
 
+import { Win32Error } from '@deepseek-ai/dsh-win32-process'
 import { grantWrite, revokeWrite } from './acl.ts'
 import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { makeWellKnownSid } from './token.ts'
 import * as abi from './win32-abi.ts'
+
+/**
+ * Whether Windows refused a grant because the caller lacks WRITE_DAC or
+ * WRITE_OWNER on the directory. The refusal happens before the directory's
+ * security descriptor changes, so a caller may continue without that write
+ * authority. Every other failure, including an access denial from the lock
+ * file or the descriptor read, leaves the directory's state unestablished and
+ * returns false.
+ * @param error - the failure {@link AclWriteGrant.add} threw.
+ * @returns whether the descriptor edit itself was refused.
+ */
+export function isGrantAccessDenied(error: unknown): boolean {
+  return error instanceof Win32Error && error.api === 'SetNamedSecurityInfoW' && error.win32Code === abi.ERROR_ACCESS_DENIED
+}
 
 /**
  * One write SID's provider-lifetime grant materialization: the parsed SID

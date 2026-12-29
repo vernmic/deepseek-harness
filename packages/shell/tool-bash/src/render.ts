@@ -6,7 +6,7 @@
 
 import type { ShellRunResult, ShellSandboxInfo, CollectedOutput } from '@deepseek-ai/dsh-shell'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
+import { escalationHintMarker, sandboxDenialMarker, workspaceReadOnlyMarker } from '@deepseek-ai/dsh-sandbox'
 
 /** Append the truncation notice (with the full-output spill path) to a stream's text. */
 function streamText(output: CollectedOutput): string {
@@ -50,6 +50,7 @@ export function renderResult(
       markers.push(escalationHintMarker('command'))
     }
   }
+  if (result.sandbox?.workspaceReadOnly && (result.sandbox.denied || result.exitCode !== 0)) markers.push(workspaceReadOnlyMarker())
   // A command may trap SIGTERM and exit 0 after timeout; still report interruption.
   if (result.timedOut) markers.push(`[timed out after ${result.timeoutMs}ms]`)
   // A kill from outside the call (the human stopping its job) is not a
@@ -113,6 +114,7 @@ export function renderJobRead(
     if (escalationModes.length > 0) {
       notices.push(escalationHintMarker('command'))
     }
+    if (sandbox.workspaceReadOnly) notices.push(workspaceReadOnlyMarker())
   }
   if (notices.length === 0) return delta
   return `${delta}${delta.length > 0 && !delta.endsWith('\n') ? '\n' : ''}${notices.join('\n')}`

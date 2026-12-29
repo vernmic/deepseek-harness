@@ -22,7 +22,7 @@ import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
-import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
+import { escalationHintMarker, sandboxDenialMarker, workspaceReadOnlyMarker } from '@deepseek-ai/dsh-sandbox'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
@@ -1108,6 +1108,12 @@ describe('processOutcome', () => {
     expect(runnerFailed.detail).toContain('the sandbox runner itself failed under read-only mode')
     expect(processOutcome(settled({ sandbox: { mode: 'read-only', denied: false } })).detail).toBe('exit code: 0')
   })
+
+  it('reports a read-only workspace only when the process failed', () => {
+    const sandbox = { mode: 'workspace-write' as const, denied: false, workspaceReadOnly: true }
+    expect(processOutcome(settled({ exitCode: 1, sandbox })).detail).toBe(`exit code: 1; ${workspaceReadOnlyMarker()}`)
+    expect(processOutcome(settled({ sandbox })).detail).toBe('exit code: 0')
+  })
 })
 
 describe('session-cwd routing (per-session workdir)', () => {
@@ -1220,6 +1226,30 @@ describe('renderResult', () => {
     expect(renderResult(result, ['workspace-write'])).toContain('[sandbox: escalation available')
     expect(renderResult({ ...result, sandbox: { mode: 'read-only', denied: false } }, ['workspace-write']))
       .not.toContain('[sandbox:')
+  })
+})
+
+describe('a workspace the sandbox could not make writable', () => {
+  const sandbox = { mode: 'workspace-write' as const, denied: false, workspaceReadOnly: true }
+  const base = {
+    exitCode: 0, signal: null, timedOut: false, aborted: false, timeoutMs: 1000,
+    stdout: { text: 'out\n', truncated: false }, stderr: { text: '', truncated: false }, sandbox,
+  }
+
+  it('is reported on failure, before the exit marker, and never on success', () => {
+    expect(renderResult(base)).toBe('out\n')
+    expect(renderResult({ ...base, exitCode: 1 })).toBe(
+      'out\n[sandbox: the workspace was read-only for this command because the host refused the sandbox write access to it; '
+      + 'if the command needed to write there, treat this as a file access denial]\n[exit code: 1]',
+    )
+    expect(renderResult({ ...base, exitCode: 1, sandbox: { ...sandbox, denied: true } }, ['danger-full-access'])).toBe(
+      `out\n${sandboxDenialMarker('workspace-write')}\n${escalationHintMarker('command')}\n${workspaceReadOnlyMarker()}\n[exit code: 1]`,
+    )
+  })
+
+  it('is reported for a denied job read', () => {
+    expect(renderJobRead('x', false, [], { ...sandbox, denied: true }))
+      .toBe(`x\n${sandboxDenialMarker('workspace-write')}\n${workspaceReadOnlyMarker()}`)
   })
 })
 

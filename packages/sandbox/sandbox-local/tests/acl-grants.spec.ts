@@ -13,6 +13,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
+import type { Config } from '@deepseek-ai/dsh-sandbox-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 /** Cross-file state shared with the vi.mock factory (hoisting contract). */
@@ -24,6 +25,8 @@ const mockState = vi.hoisted(() => ({
   createTempFailure: undefined as Error | undefined,
   createWorkspaceFailure: undefined as Error | undefined,
   disposeFailure: undefined as Error | undefined,
+  /** The add failure the mocked backend classifies as a refused descriptor edit. */
+  accessDenied: undefined as Error | undefined,
 }))
 
 vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
@@ -55,6 +58,7 @@ vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
   return {
     registerAclDiagnosisSkill: vi.fn(),
     AclWriteGrant: MockAclWriteGrant,
+    isGrantAccessDenied: (error: unknown) => error !== undefined && error === mockState.accessDenied,
     isTempRootInsideWorkspace: (workspaceRoot: string, tempRoot: string) => {
       const workspace = realpathSync.native(workspaceRoot)
       const temp = realpathSync.native(tempRoot)
@@ -67,9 +71,9 @@ vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
 
 const WORKSPACE_SID = 'S-1-4-42-42'
 
-async function setup() {
+async function setup(config: Config = {}) {
   const ctx = new Context()
-  const fiber = await ctx.plugin(LocalSandboxProvider, {})
+  const fiber = await ctx.plugin(LocalSandboxProvider, config)
   const sandbox = ctx.sandbox as LocalSandboxProvider
   sandbox.internals = { platform: 'win32', windowsAclRunnerArgs: ['node', 'windows-acl-runner.js'] }
   return { ctx, sandbox, fiber }
@@ -94,6 +98,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     mockState.createTempFailure = undefined
     mockState.createWorkspaceFailure = undefined
     mockState.disposeFailure = undefined
+    mockState.accessDenied = undefined
   })
 
   const cleanup = () => {
@@ -271,6 +276,98 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
         cause: { errors: [mockState.addFailure, mockState.disposeFailure] },
       })
       expect(mockState.grants).toHaveLength(2)
+    } finally {
+      cleanup()
+    }
+  })
+
+  function refuseWorkspaceGrant(): Error {
+    const refusal = new Error('SetNamedSecurityInfoW failed (Win32 5)')
+    mockState.addFailureStanding = true
+    mockState.addFailure = refusal
+    mockState.accessDenied = refusal
+    return refusal
+  }
+
+  it('a refused workspace grant runs confined with only the private temp grant, and recovers once the grant succeeds', async () => {
+    try {
+      const { ctx, sandbox, fiber } = await setup()
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('refused') }
+      refuseWorkspaceGrant()
+
+      const confined = await sandbox.confine(['pwsh', '/Command', 'x'], policy)
+      const tempDir = flag(confined.argv, '--temp') ?? ''
+      expect(confined.workspaceReadOnly).toBe(true)
+      expect(confined.enforcement).toBe('partial')
+      expect(confined.argv).toEqual([
+        'node', 'windows-acl-runner.js',
+        '--workspace', ws,
+        '--temp', tempDir,
+        '--mode', 'workspace-write',
+        '--write-sid', WORKSPACE_SID,
+        '--temp-write-sid', `TEMP:${tempDir}`,
+        '--',
+        'pwsh', '/Command', 'x',
+      ])
+      const [refused, temp] = mockState.grants
+      expect(refused?.disposed).toBe(true)
+      expect(temp?.added).toEqual([{ path: tempDir, standing: false }])
+
+      // The next call retries the grant, reuses the temp capability, and does not log again.
+      expect(await sandbox.confine(['pwsh', '/Command', 'x'], policy)).toEqual(confined)
+      expect(mockState.grants).toHaveLength(3)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`cannot write to ${ws}`))
+
+      mockState.addFailure = undefined
+      const recovered = await sandbox.confine(['pwsh', '/Command', 'x'], policy)
+      expect(recovered.argv).toEqual(confined.argv)
+      expect(recovered).not.toHaveProperty('workspaceReadOnly')
+
+      await fiber.dispose()
+      expect(mockState.grants.every(grant => grant.disposed)).toBe(true)
+      expect(existsSync(tempDir)).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('readOnlyWorkspaceFallback: false rejects a refused workspace grant', async () => {
+    try {
+      const { sandbox, fiber } = await setup({ readOnlyWorkspaceFallback: false })
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const refusal = refuseWorkspaceGrant()
+      await expect(sandbox.confine(['true'], {
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('strict'),
+      })).rejects.toMatchObject({ code: 'SANDBOX_PREPARATION_FAILED', cause: refusal })
+      expect(mockState.grants).toHaveLength(1)
+      await fiber.dispose()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('a refused grant whose cleanup fails, and a refused temp grant, still reject', async () => {
+    try {
+      const { ctx, sandbox } = await setup()
+      vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const refusal = refuseWorkspaceGrant()
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('refused-cleanup') }
+      mockState.disposeFailure = new Error('cleanup exploded')
+      await expect(sandbox.confine(['true'], policy)).rejects.toMatchObject({
+        code: 'SANDBOX_PREPARATION_FAILED', cause: { errors: [refusal, mockState.disposeFailure] },
+      })
+      mockState.disposeFailure = undefined
+      mockState.addFailureStanding = undefined
+      await expect(sandbox.confine(['true'], policy)).rejects.toMatchObject({
+        code: 'SANDBOX_PREPARATION_FAILED', message: expect.stringContaining('temp grant materialization failed') as string,
+      })
     } finally {
       cleanup()
     }

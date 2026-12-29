@@ -163,6 +163,8 @@ interface ShellSandboxInfo {
   enforcement?: SandboxEnforcement
   /** Whether the sandbox runner failed before the command could run. */
   runnerFailed?: boolean
+  /** Whether a `workspace-write` command ran without write access to the workspace because the host refused the grant. */
+  workspaceReadOnly?: boolean
 }
 ```
 

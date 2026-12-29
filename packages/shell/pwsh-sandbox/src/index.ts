@@ -62,6 +62,7 @@ export class SandboxPwshExecutor extends PwshLocalExecutor {
     denialSignatures: readonly string[]
     runnerFailureRules: readonly RunnerFailureRule[]
     runnerProgram: string | undefined
+    workspaceReadOnly: true | undefined
     workdir: string
   }>()
 
@@ -109,19 +110,28 @@ export class SandboxPwshExecutor extends PwshLocalExecutor {
         denialSignatures: facts.denialSignatures,
         runnerFailureRules: facts.runnerFailureRules,
         runnerProgram: facts.argv[0],
+        workspaceReadOnly: facts.workspaceReadOnly,
         workdir: spec.workdir,
       })
     })
     return SandboxPwshExecutor.decorateResult(ex, (result) => {
       if (confined === undefined) return { ...result, sandbox: { mode, denied: false } }
-      const { enforcement, denialSignatures, runnerFailureRules } = confined
+      const { enforcement, denialSignatures, runnerFailureRules, workspaceReadOnly } = confined
       // Runner failure outranks denial because the command did not run. Carry
       // the matched fatal line, not an informational line that preceded it.
       const runnerFailure = classifyRunnerFailure(result.exitCode, result.stderr.text, runnerFailureRules)
       if (runnerFailure !== undefined) {
         throw new SandboxUnavailableError(mode, runnerFailure.detail)
       }
-      return { ...result, sandbox: { mode, denied: classifyDenial(result, denialSignatures), enforcement } }
+      return {
+        ...result,
+        sandbox: {
+          mode,
+          denied: classifyDenial(result, denialSignatures),
+          enforcement,
+          ...workspaceReadOnly === undefined ? {} : { workspaceReadOnly },
+        },
+      }
     }, (error) => {
       // An upstream abort remains cancellation even when it prevents spawn.
       if (spec.signal?.aborted === true) spec.signal.throwIfAborted()
@@ -170,6 +180,7 @@ export class SandboxPwshExecutor extends PwshLocalExecutor {
         denied: !runnerFailed && matchesSignature(proc.exitCode, stderr, facts.denialSignatures),
         enforcement: facts.enforcement,
         ...(runnerFailed ? { runnerFailed } : {}),
+        ...facts.workspaceReadOnly === undefined ? {} : { workspaceReadOnly: facts.workspaceReadOnly },
       }
     }
     super.onProcessDone(proc, stderr, providerRejected, providerError)
