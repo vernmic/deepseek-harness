@@ -1112,7 +1112,10 @@ describe('processOutcome', () => {
   it('reports a read-only workspace only when the process failed', () => {
     const sandbox = { mode: 'workspace-write' as const, denied: false, workspaceReadOnly: true }
     expect(processOutcome(settled({ exitCode: 1, sandbox })).detail).toBe(`exit code: 1; ${workspaceReadOnlyMarker()}`)
+    expect(processOutcome(settled({ exitCode: 1, sandbox }), ['danger-full-access']).detail)
+      .toBe(`exit code: 1; ${workspaceReadOnlyMarker()} ${escalationHintMarker('command')}`)
     expect(processOutcome(settled({ sandbox })).detail).toBe('exit code: 0')
+    expect(processOutcome(settled({ status: 'killed', exitCode: 1, sandbox })).detail).toBe('killed before exit')
   })
 })
 
@@ -1239,12 +1242,27 @@ describe('a workspace the sandbox could not make writable', () => {
   it('is reported on failure, before the exit marker, and never on success', () => {
     expect(renderResult(base)).toBe('out\n')
     expect(renderResult({ ...base, exitCode: 1 })).toBe(
-      'out\n[sandbox: the workspace was read-only for this command because the host refused the sandbox write access to it; '
-      + 'if the command needed to write there, treat this as a file access denial]\n[exit code: 1]',
+      `out\n${workspaceReadOnlyMarker()}\n[exit code: 1]`,
+    )
+    // Without a detected denial the notice still offers the approval retry.
+    expect(renderResult({ ...base, exitCode: 1 }, ['danger-full-access'])).toBe(
+      `out\n${workspaceReadOnlyMarker()}\n${escalationHintMarker('command')}\n[exit code: 1]`,
     )
     expect(renderResult({ ...base, exitCode: 1, sandbox: { ...sandbox, denied: true } }, ['danger-full-access'])).toBe(
-      `out\n${sandboxDenialMarker('workspace-write')}\n${escalationHintMarker('command')}\n${workspaceReadOnlyMarker()}\n[exit code: 1]`,
+      `out\n${sandboxDenialMarker('workspace-write')}\n${workspaceReadOnlyMarker()}\n${escalationHintMarker('command')}\n[exit code: 1]`,
     )
+  })
+
+  it('is reported for a denied command that exits zero', () => {
+    const denied = { ...sandbox, denied: true }
+    const notices = [sandboxDenialMarker('workspace-write'), workspaceReadOnlyMarker(), escalationHintMarker('command')]
+    expect(renderResult({ ...base, sandbox: denied }, ['danger-full-access'])).toBe(`out\n${notices.join('\n')}`)
+  })
+
+  it('does not offer a retry of a command that was stopped or timed out', () => {
+    for (const ended of [{ exitCode: null }, { exitCode: 1, timedOut: true }, { exitCode: 1, stopped: 'by the user' }]) {
+      expect(renderResult({ ...base, ...ended }, ['danger-full-access'])).not.toContain('[sandbox:')
+    }
   })
 
   it('is reported for a denied job read', () => {

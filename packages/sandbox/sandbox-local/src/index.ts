@@ -397,8 +397,8 @@ export class LocalSandboxProvider extends SandboxProvider {
   /**
    * Pass both SIDs for managed Windows workspace writes. Without a Session the runner creates its own
    * private temp directory. Additional filesystem grants do not widen process confinement.
-   * The workspace SID stays in the token when its grant was refused: without the matching ACE it confers
-   * no write access, and the runner requires the pair.
+   * The workspace SID stays in the token when its grant was refused: the runner requires the pair, and the SID
+   * confers write access only where an earlier grant's ACE still stands.
    * @param policy - the resolved per-call policy.
    * @returns the runner invocation.
    */
@@ -414,7 +414,7 @@ export class LocalSandboxProvider extends SandboxProvider {
         ],
       }
     }
-    const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot)
+    const { temp, workspaceReadOnly } = this.materializeAclGrant(sessionId, policy.workspaceRoot)
     return {
       argv: [
         ...this.windowsAclRunnerInvocation(),
@@ -424,7 +424,7 @@ export class LocalSandboxProvider extends SandboxProvider {
         '--write-sid', workspaceWriteSid(policy.workspaceRoot),
         '--temp-write-sid', temp.writeSid,
       ],
-      ...this.workspaceGrants.has(policy.workspaceRoot) ? {} : { workspaceReadOnly: true },
+      ...workspaceReadOnly ? { workspaceReadOnly } : {},
     }
   }
 
@@ -432,12 +432,13 @@ export class LocalSandboxProvider extends SandboxProvider {
    * Reject a temp root inside the workspace before changing ACLs. Keep the workspace grant but
    * allocate a separate private temp grant per Session and workspace. Roll back partial temp grants
    * before reporting preparation failures. A workspace grant Windows refuses is retried on every call, so
-   * repaired permissions take effect without a restart; until then `workspaceGrants` has no entry for it.
+   * repaired permissions take effect without a restart. Until then the workspace is read-only, unless an earlier
+   * grant still stands on it.
    * @param sessionId - the policy's calling-session identity.
    * @param workspaceRoot - the resolved policy root.
-   * @returns the pair's private temp directory and write capability.
+   * @returns the pair's private temp directory and write capability, and whether the workspace is read-only.
    */
-  private materializeAclGrant(sessionId: SessionId, workspaceRoot: string): AclTempCapability {
+  private materializeAclGrant(sessionId: SessionId, workspaceRoot: string): { temp: AclTempCapability; workspaceReadOnly: boolean } {
     let tempInsideWorkspace: boolean
     try {
       tempInsideWorkspace = isTempRootInsideWorkspace(workspaceRoot, tmpdir())
@@ -463,28 +464,38 @@ export class LocalSandboxProvider extends SandboxProvider {
       try {
         grant.add(workspaceRoot, true)
       } catch (error) {
+        const refused = this.readOnlyWorkspaceFallback && isGrantAccessDenied(error)
+        const recoveryFailures: unknown[] = []
+        let writable = false
+        if (refused) {
+          try {
+            writable = grant.stands(workspaceRoot)
+          } catch (inspectionError) {
+            recoveryFailures.push(inspectionError)
+          }
+        }
         // Free the SID; a standing ACE (if the apply succeeded before a
         // post-apply throw) is the intended end state, not an error
         // artifact — nothing to revoke.
         try {
           grant.dispose()
         } catch (cleanupError) {
-          throw aclPreparationFailure('workspace grant', error, [cleanupError])
+          recoveryFailures.push(cleanupError)
         }
-        if (!this.readOnlyWorkspaceFallback || !isGrantAccessDenied(error)) throw aclPreparationFailure('workspace grant', error)
-        if (!this.refusedWorkspaces.has(workspaceRoot)) {
+        if (!refused || recoveryFailures.length > 0) throw aclPreparationFailure('workspace grant', error, recoveryFailures)
+        if (!writable && !this.refusedWorkspaces.has(workspaceRoot)) {
           this.refusedWorkspaces.add(workspaceRoot)
           this.ctx.logger.warn(
             `sandbox-local: windows-acl workspace grant refused; confined commands cannot write to ${workspaceRoot} until the current user `
             + `has full control of it: ${String(error)}`,
           )
         }
-        return this.materializeTempCapability(sessionId, workspaceRoot)
+        return { temp: this.materializeTempCapability(sessionId, workspaceRoot), workspaceReadOnly: !writable }
       }
       this.workspaceGrants.set(workspaceRoot, grant)
       this.refusedWorkspaces.delete(workspaceRoot)
     }
-    return this.materializeTempCapability(sessionId, workspaceRoot)
+    return { temp: this.materializeTempCapability(sessionId, workspaceRoot), workspaceReadOnly: false }
   }
 
   /**

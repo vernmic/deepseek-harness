@@ -65,10 +65,11 @@ interface RunnerFailureMatch {
  * Classify a failed run against the selected backend's denial dialect.
  * @param result - settled foreground run.
  * @param signatures - case-insensitive denial substrings from the active wrap.
- * @returns whether the failed run matches that denial dialect.
+ * @param acceptSuccess - whether a zero exit can also be a denial (see {@link matchesSignature}).
+ * @returns whether the run matches that denial dialect.
  */
-export function classifyDenial(result: ShellRunResult, signatures: readonly string[]): boolean {
-  return matchesSignature(result.exitCode, result.stderr.text, signatures)
+export function classifyDenial(result: ShellRunResult, signatures: readonly string[], acceptSuccess = false): boolean {
+  return matchesSignature(result.exitCode, result.stderr.text, signatures, acceptSuccess)
 }
 
 /**
@@ -106,14 +107,18 @@ export function classifyRunnerFailure(
 }
 
 /**
- * Match a non-zero exit against case-insensitive stderr signatures.
- * @param exitCode - process exit code; null means signal termination.
+ * Match a finished process against case-insensitive stderr signatures.
+ * @param exitCode - process exit code; null means signal termination, which never matches.
  * @param stderr - collected stderr text.
  * @param signatures - substrings identifying the selected backend's dialect.
- * @returns whether this is a non-zero exit whose stderr matches a signature.
+ * @param acceptSuccess - whether a zero exit can also match. A shell exits zero when a later statement
+ *   succeeds after a refused write, so set it when the workspace is known to be read-only.
+ * @returns whether the stderr of a nonzero, or accepted zero, exit matches a signature.
  */
-export function matchesSignature(exitCode: number | null, stderr: string, signatures: readonly string[]): boolean {
-  if (exitCode === null || exitCode === 0) return false
+export function matchesSignature(
+  exitCode: number | null, stderr: string, signatures: readonly string[], acceptSuccess = false,
+): boolean {
+  if (exitCode === null || (exitCode === 0 && !acceptSuccess)) return false
   const lowered = stderr.toLowerCase()
   return signatures.some(signature => lowered.includes(signature.toLowerCase()))
 }

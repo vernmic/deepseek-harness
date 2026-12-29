@@ -391,6 +391,26 @@ export function grantWrite(
 }
 
 /**
+ * Whether an earlier grant still gives the capability SID write access to
+ * `path`: the exact Allow ACE and the Low mandatory label both stand. The
+ * ambient-delete deny is not required, because it only narrows other access.
+ * @param api - the binding table.
+ * @param path - the directory to inspect.
+ * @param sidPtr - the capability SID the ACE names.
+ * @param lowLabelSidPtr - the Low integrity SID the mandatory label names.
+ * @returns whether a confined child holding the SID can write there.
+ */
+export function hasStandingWrite(api: Win32Bindings, path: string, sidPtr: NativePtr, lowLabelSidPtr: NativePtr): boolean {
+  const { oldAcl, labelAcl, descriptor } = readCurrentSecurity(api, path)
+  const standing = oldAcl !== null && labelAcl !== null && hasExactGrant(oldAcl, sidPtr) && hasExactLabel(labelAcl, lowLabelSidPtr)
+  if (descriptor !== null) {
+    const freed = api.localFree(descriptor)
+    if (!isNullPtr(freed)) throwLastError(api, 'LocalFree', `hasStandingWrite(${path}) descriptor`)
+  }
+  return standing
+}
+
+/**
  * Remove every ACE for the capability SID from the directory DACL (REVOKE_ACCESS
  * merge — other entries are preserved). The shared Low label is cleared only
  * when no other capability grant remains on the directory: two grants may

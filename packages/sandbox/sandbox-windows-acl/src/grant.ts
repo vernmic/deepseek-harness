@@ -6,7 +6,7 @@
  */
 
 import { Win32Error } from '@deepseek-ai/dsh-win32-process'
-import { grantWrite, revokeWrite } from './acl.ts'
+import { grantWrite, hasStandingWrite, revokeWrite } from './acl.ts'
 import { allocPtrSlot, decodePtr, isNullPtr, throwLastError, win32Sync } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
 import { makeWellKnownSid } from './token.ts'
@@ -15,8 +15,8 @@ import * as abi from './win32-abi.ts'
 /**
  * Whether Windows refused a grant because the caller lacks WRITE_DAC or
  * WRITE_OWNER on the directory. The refusal happens before the directory's
- * security descriptor changes, so a caller may continue without that write
- * authority. Every other failure, including an access denial from the lock
+ * security descriptor changes, so a caller may continue without a new grant;
+ * {@link AclWriteGrant.stands} tells whether an earlier one still applies. Every other failure, including an access denial from the lock
  * file or the descriptor read, leaves the directory's state unestablished and
  * returns false.
  * @param error - the failure {@link AclWriteGrant.add} threw.
@@ -113,6 +113,16 @@ export class AclWriteGrant {
   add(path: string, standing = false): void {
     ;(standing ? this.standingPaths : this.revocablePaths).push(path)
     grantWrite(this.api, path, this.sidPtr, this.lowLabelSidPtr, this.worldSidPtr)
+  }
+
+  /**
+   * Whether an earlier grant still lets this write SID write to a directory,
+   * for a caller whose {@link add} was refused.
+   * @param path - the directory to inspect; it is not changed.
+   * @returns whether the write ACE and the Low mandatory label both stand.
+   */
+  stands(path: string): boolean {
+    return hasStandingWrite(this.api, path, this.sidPtr, this.lowLabelSidPtr)
   }
 
   /** Every directory currently carrying the grant, in grant order. */

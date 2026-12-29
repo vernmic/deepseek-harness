@@ -100,14 +100,17 @@ export function sandboxDenialMarker(mode: SandboxMode): string {
 }
 
 /**
- * The model-facing notice for a failed `workspace-write` command that ran
- * without write access to the workspace. It accompanies any failure, because
- * programs also report refused writes on stdout, where no denial is detected.
+ * The model-facing notice for a `workspace-write` command that ran without
+ * write access to the workspace. It accompanies any failure, because programs
+ * also report refused writes on stdout, where no denial is detected. The
+ * command started, so unlike a rejected one it may have had other effects.
  * @returns the notice line, exactly as the model sees it.
  */
 export function workspaceReadOnlyMarker(): string {
-  return '[sandbox: the workspace was read-only for this command because the host refused the sandbox write access to it; '
-    + 'if the command needed to write there, treat this as a file access denial]'
+  return '[sandbox: the workspace was read-only for this command because its folder permissions do not let the current user give the sandbox write access; '
+    + 'if the command needed to write there, treat this as a file access denial. '
+    + 'Other steps of the command may already have taken effect, so check before you run it again. '
+    + 'Repairing the folder permissions once (skill diagnose-windows-sandbox-acl, when available) avoids an approval for every write]'
 }
 
 /**
@@ -121,6 +124,35 @@ export function workspaceReadOnlyMarker(): string {
  */
 export function escalationHintMarker(subject: string): string {
   return `[sandbox: escalation available — retry this exact ${subject} once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`
+}
+
+/** The settled sandbox facts {@link sandboxDenialNotices} reports. */
+export interface SandboxDenialFacts {
+  /** The mode the command ran under. */
+  readonly mode: SandboxMode
+  /** Whether a file effect of the command was denied. */
+  readonly denied: boolean
+  /** Whether the command ran without write access to its workspace. */
+  readonly workspaceReadOnly?: boolean
+}
+
+/**
+ * The notices a settled command's sandbox facts call for: the denial marker,
+ * the read-only workspace notice, and the escalation hint that follows either.
+ * @param facts - the settled sandbox facts, when the command was confined.
+ * @param failed - whether the command failed by itself, not by a stop or a timeout.
+ * @param escalationModes - the escalation targets the composition advertises; empty omits the hint.
+ * @returns the notice lines in display order, empty when nothing needs reporting.
+ */
+export function sandboxDenialNotices(
+  facts: SandboxDenialFacts | undefined, failed: boolean, escalationModes: readonly SandboxMode[],
+): string[] {
+  if (facts === undefined) return []
+  const notices: string[] = []
+  if (facts.denied) notices.push(sandboxDenialMarker(facts.mode))
+  if (facts.workspaceReadOnly && (facts.denied || failed)) notices.push(workspaceReadOnlyMarker())
+  if (notices.length > 0 && escalationModes.length > 0) notices.push(escalationHintMarker('command'))
+  return notices
 }
 
 /**

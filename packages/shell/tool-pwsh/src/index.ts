@@ -182,6 +182,14 @@ function canonicalPwshResult(result: ShellRunResult, cwd: string): PwshForegroun
     truncated: stream.truncated,
     ...stream.spillPath !== undefined ? { spillPath: stream.spillPath } : {},
   })
+  /* jscpd:ignore-start -- the canonical projection and background-handle shape mirror dsh-tool-bash's by design (Agent Note). */
+  const sandboxFacts = (sandbox: NonNullable<ShellRunResult['sandbox']>) => ({
+    mode: sandbox.mode,
+    denied: sandbox.denied,
+    ...sandbox.enforcement !== undefined ? { enforcement: sandbox.enforcement } : {},
+    ...sandbox.runnerFailed !== undefined ? { runnerFailed: sandbox.runnerFailed } : {},
+    ...sandbox.workspaceReadOnly !== undefined ? { workspaceReadOnly: sandbox.workspaceReadOnly } : {},
+  })
   return {
     cwd,
     kind: 'foreground',
@@ -190,18 +198,9 @@ function canonicalPwshResult(result: ShellRunResult, cwd: string): PwshForegroun
     timedOut: result.timedOut,
     aborted: result.aborted,
     timeoutMs: result.timeoutMs,
-    /* jscpd:ignore-start -- the canonical projection and background-handle shape mirror dsh-tool-bash's by design (Agent Note). */
     stdout: output(result.stdout),
     stderr: output(result.stderr),
-    ...result.sandbox !== undefined ? {
-      sandbox: {
-        mode: result.sandbox.mode,
-        denied: result.sandbox.denied,
-        ...result.sandbox.enforcement !== undefined ? { enforcement: result.sandbox.enforcement } : {},
-        ...result.sandbox.runnerFailed !== undefined ? { runnerFailed: result.sandbox.runnerFailed } : {},
-        ...result.sandbox.workspaceReadOnly !== undefined ? { workspaceReadOnly: result.sandbox.workspaceReadOnly } : {},
-      },
-    } : {},
+    ...result.sandbox !== undefined ? { sandbox: sandboxFacts(result.sandbox) } : {},
   }
 }
 

@@ -27,6 +27,8 @@ const mockState = vi.hoisted(() => ({
   disposeFailure: undefined as Error | undefined,
   /** The add failure the mocked backend classifies as a refused descriptor edit. */
   accessDenied: undefined as Error | undefined,
+  /** Whether an earlier workspace grant still stands, or the failure of reading it. */
+  stands: false as boolean | Error,
 }))
 
 vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
@@ -49,6 +51,10 @@ vi.mock('@deepseek-ai/dsh-sandbox-windows-acl', () => {
         && (mockState.addFailureStanding === undefined || mockState.addFailureStanding === standing)) {
         throw mockState.addFailure
       }
+    }
+    stands(): boolean {
+      if (mockState.stands instanceof Error) throw mockState.stands
+      return mockState.stands
     }
     dispose(): void {
       if (mockState.disposeFailure !== undefined) throw mockState.disposeFailure
@@ -99,6 +105,7 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
     mockState.createWorkspaceFailure = undefined
     mockState.disposeFailure = undefined
     mockState.accessDenied = undefined
+    mockState.stands = false
   })
 
   const cleanup = () => {
@@ -330,6 +337,33 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       await fiber.dispose()
       expect(mockState.grants.every(grant => grant.disposed)).toBe(true)
       expect(existsSync(tempDir)).toBe(false)
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('a refused workspace grant is not reported as read-only while an earlier grant still stands', async () => {
+    try {
+      const { ctx, sandbox, fiber } = await setup()
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+      const ws = workspaceRoot()
+      scratch.push(ws)
+      const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('standing') }
+      const refusal = refuseWorkspaceGrant()
+      mockState.stands = true
+      expect(await sandbox.confine(['true'], policy)).not.toHaveProperty('workspaceReadOnly')
+      expect(warn).not.toHaveBeenCalled()
+
+      // The state is read on every call, so a grant removed later is reported.
+      mockState.stands = false
+      expect((await sandbox.confine(['true'], policy)).workspaceReadOnly).toBe(true)
+
+      mockState.stands = new Error('read failed')
+      await expect(sandbox.confine(['true'], policy)).rejects.toMatchObject({
+        code: 'SANDBOX_PREPARATION_FAILED', cause: { errors: [refusal, mockState.stands] },
+      })
+      expect(mockState.grants.filter(grant => grant.writeSid === WORKSPACE_SID).every(grant => grant.disposed)).toBe(true)
+      await fiber.dispose()
     } finally {
       cleanup()
     }

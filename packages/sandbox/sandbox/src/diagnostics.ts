@@ -87,14 +87,18 @@ export function classifyRunnerFailure(
 }
 
 /**
- * Match a non-zero exit against case-insensitive stderr signatures.
- * @param exitCode - process exit code; null means signal termination.
+ * Match a finished process against case-insensitive stderr signatures.
+ * @param exitCode - process exit code; null means signal termination, which never matches.
  * @param stderr - collected stderr text.
  * @param signatures - substrings identifying the selected backend's dialect.
- * @returns whether this is a non-zero exit whose stderr matches a signature.
+ * @param acceptSuccess - whether a zero exit can also match. A shell exits zero when a later statement
+ *   succeeds after a refused write, so set it when the workspace is known to be read-only.
+ * @returns whether the stderr of a nonzero, or accepted zero, exit matches a signature.
  */
-export function matchesSignature(exitCode: number | null, stderr: string, signatures: readonly string[]): boolean {
-  if (exitCode === null || exitCode === 0) return false
+export function matchesSignature(
+  exitCode: number | null, stderr: string, signatures: readonly string[], acceptSuccess = false,
+): boolean {
+  if (exitCode === null || (exitCode === 0 && !acceptSuccess)) return false
   const lowered = stderr.toLowerCase()
   return signatures.some(signature => lowered.includes(signature.toLowerCase()))
 }

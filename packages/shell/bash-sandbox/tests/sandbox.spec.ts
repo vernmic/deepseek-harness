@@ -505,6 +505,23 @@ describe('classifyDenial', () => {
 })
 
 describe('result facts', () => {
+  it.each([[true, true], [undefined, false]] as const)('with workspaceReadOnly %s, a zero exit with a denial on stderr is denied: %s', async (workspaceReadOnly, denied) => {
+    const { ctx, bash } = await setup({}, () => ({
+      ...passthrough([process.execPath, '-e', "console.error('Permission denied')"]),
+      denialSignatures: ['permission denied'],
+      ...workspaceReadOnly === undefined ? {} : { workspaceReadOnly },
+    }))
+    try {
+      const spec = bash.resolve({ command: 'ignored' })
+      const result = await run(bash, spec)
+      expect(result.exitCode).toBe(0)
+      expect(result.sandbox?.denied).toBe(denied)
+      const background = await start(bash, spec)
+      await background.done
+      expect(background.sandbox?.denied).toBe(denied)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('reports a workspace the provider could not make writable on foreground and background results', async () => {
     const { ctx, bash } = await setup({}, () => ({ ...passthrough([process.execPath, '-e', '']), workspaceReadOnly: true }))
     try {

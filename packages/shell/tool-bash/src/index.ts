@@ -189,6 +189,13 @@ function canonicalBashResult(result: ShellRunResult, cwd: string) {
     truncated: stream.truncated,
     ...stream.spillPath !== undefined ? { spillPath: stream.spillPath } : {},
   })
+  const sandboxFacts = (sandbox: NonNullable<ShellRunResult['sandbox']>) => ({
+    mode: sandbox.mode,
+    denied: sandbox.denied,
+    ...sandbox.enforcement !== undefined ? { enforcement: sandbox.enforcement } : {},
+    ...sandbox.runnerFailed !== undefined ? { runnerFailed: sandbox.runnerFailed } : {},
+    ...sandbox.workspaceReadOnly !== undefined ? { workspaceReadOnly: sandbox.workspaceReadOnly } : {},
+  })
   return {
     cwd,
     exitCode: result.exitCode,
@@ -198,15 +205,7 @@ function canonicalBashResult(result: ShellRunResult, cwd: string) {
     timeoutMs: result.timeoutMs,
     stdout: output(result.stdout),
     stderr: output(result.stderr),
-    ...result.sandbox !== undefined ? {
-      sandbox: {
-        mode: result.sandbox.mode,
-        denied: result.sandbox.denied,
-        ...result.sandbox.enforcement !== undefined ? { enforcement: result.sandbox.enforcement } : {},
-        ...result.sandbox.runnerFailed !== undefined ? { runnerFailed: result.sandbox.runnerFailed } : {},
-        ...result.sandbox.workspaceReadOnly !== undefined ? { workspaceReadOnly: result.sandbox.workspaceReadOnly } : {},
-      },
-    } : {},
+    ...result.sandbox !== undefined ? { sandbox: sandboxFacts(result.sandbox) } : {},
   }
 }
 

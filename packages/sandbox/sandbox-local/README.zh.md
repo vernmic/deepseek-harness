@@ -62,7 +62,7 @@ kind: "package-reference"
 
 Seatbelt、bwrap 和 Landlock 在 `workspace-write` 下包含策略显式指定的 `additionalWritableRoots`。只读模式忽略这些授权。不存在的路径、非目录、符号链接目录和其他检查失败会在命令启动前触发 `SANDBOX_INVALID_ROOT`。Windows ACL 后端不检查这些额外根目录，仅保留工作区与私有临时目录访问权限。其按 session 的准备阶段会在命令启动前以 `SandboxPreparationError` 拒绝：主机临时根目录位于工作区内时为 `SANDBOX_INVALID_TEMP_ROOT`；无法创建 SID、ACL 授权或私有临时目录时为 `SANDBOX_PREPARATION_FAILED`，以 `Win32Error` 或 Node 错误作为 `cause`，并回滚已创建的部分授权。
 
-有一种 Windows 拒绝默认不会使调用失败。当前用户在工作区上缺少 `WRITE_DAC` 或 `WRITE_OWNER` 时（例如仅授予 Modify 的文件夹），`workspace-write` 的 Session 命令仍在限制下运行：私有临时目录可写，但不授予工作区写权限。结果带有 `workspaceReadOnly: true`，提供方对每个工作区记录一次警告，shell 工具会在命令失败时告知模型。每次调用都会重试授权，因此修复权限后无需重启即可生效。设置 `readOnlyWorkspaceFallback: false` 可改为以 `SANDBOX_PREPARATION_FAILED` 拒绝这些命令。
+有一种 Windows 拒绝默认不会使调用失败。当前用户在工作区上缺少 `WRITE_DAC` 或 `WRITE_OWNER` 时（例如仅授予 Modify 的文件夹），`workspace-write` 的 Session 命令仍在限制下运行：私有临时目录可写，但不授予工作区写权限。结果带有 `workspaceReadOnly: true`，提供方对每个工作区记录一次警告，shell 工具会在写入被拒绝或命令失败时告知模型。如果先前授权的写入条目与 Low 标签仍留在工作区上，命令仍可写入，结果便不带该事实。每次调用都会重试授权，因此修复权限后无需重启即可生效。设置 `readOnlyWorkspaceFallback: false` 可改为以 `SANDBOX_PREPARATION_FAILED` 拒绝这些命令。
 
 -----
 

@@ -12,7 +12,7 @@
 
 import type { ShellSandboxInfo, CollectedOutput } from '@deepseek-ai/dsh-shell'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { escalationHintMarker, sandboxDenialMarker, workspaceReadOnlyMarker } from '@deepseek-ai/dsh-sandbox'
+import { sandboxDenialNotices } from '@deepseek-ai/dsh-sandbox'
 
 /* jscpd:ignore-start -- deliberate twin of dsh-tool-bash/render.ts (Agent Note). */
 
@@ -62,14 +62,8 @@ export function renderPwshResult(
 
   const markers: string[] = []
   // Keep the exit marker last because parseExitStatus anchors there.
-  if (result.sandbox?.denied) {
-    markers.push(sandboxDenialMarker(result.sandbox.mode))
-    // Hint only when the composition exposes escalation, before the final exit marker.
-    if (escalationModes.length > 0) {
-      markers.push(escalationHintMarker('command'))
-    }
-  }
-  if (result.sandbox?.workspaceReadOnly && (result.sandbox.denied || result.exitCode !== 0)) markers.push(workspaceReadOnlyMarker())
+  const failed = result.exitCode !== null && result.exitCode !== 0 && !result.timedOut && result.stopped === undefined
+  markers.push(...sandboxDenialNotices(result.sandbox, failed, escalationModes))
   // A command may trap the termination and exit 0 after timeout; still report interruption.
   if (result.timedOut) markers.push(`[timed out after ${result.timeoutMs}ms]`)
   // A kill from outside the call (the human stopping its job) is not a
@@ -128,12 +122,8 @@ export function renderPwshJobRead(
   }
   if (sandbox?.runnerFailed) {
     notices.push(`[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`)
-  } else if (sandbox?.denied) {
-    notices.push(sandboxDenialMarker(sandbox.mode))
-    if (escalationModes.length > 0) {
-      notices.push(escalationHintMarker('command'))
-    }
-    if (sandbox.workspaceReadOnly) notices.push(workspaceReadOnlyMarker())
+  } else {
+    notices.push(...sandboxDenialNotices(sandbox, false, escalationModes))
   }
   if (notices.length === 0) return delta
   return `${delta}${delta.length > 0 && !delta.endsWith('\n') ? '\n' : ''}${notices.join('\n')}`

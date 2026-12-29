@@ -136,7 +136,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-在普通有界输出之后，被拒绝的调用会精确追加 `[sandbox: file access denied under <mode> mode]`。当升权可用时，接下来精确追加 `[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`。在没有工作区写权限的情况下运行、且被拒绝或以非零状态退出的 `workspace-write` 命令，随后追加 `[sandbox: the workspace was read-only for this command because the host refused the sandbox write access to it; if the command needed to write there, treat this as a file access denial]`。已结算的后台 runner 失败则追加 `[sandbox: the sandbox runner itself failed under <mode> mode — the command did not run; this is a sandbox problem, not a command failure]`。
+在普通有界输出之后，被拒绝的调用会精确追加 `[sandbox: file access denied under <mode> mode]`。在没有工作区写权限的情况下运行、且被拒绝或以非零状态退出的 `workspace-write` 命令，接下来追加 `[sandbox: the workspace was read-only for this command because its folder permissions do not let the current user give the sandbox write access; if the command needed to write there, treat this as a file access denial. Other steps of the command may already have taken effect, so check before you run it again. Repairing the folder permissions once (skill diagnose-windows-sandbox-acl, when available) avoids an approval for every write]`。对这类命令，即使退出码为零，stderr 中的拒绝也算作拒绝；被停止或超时的命令在此不算失败。出现上述任一行且升权可用时，随后精确追加 `[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`。已结算的后台 runner 失败则追加 `[sandbox: the sandbox runner itself failed under <mode> mode — the command did not run; this is a sandbox problem, not a command failure]`。
 
 #### Token 影响
 

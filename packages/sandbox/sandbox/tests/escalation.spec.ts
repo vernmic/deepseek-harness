@@ -14,8 +14,10 @@ import {
   approveEscalation,
   escalationHintMarker,
   sandboxDenialMarker,
+  sandboxDenialNotices,
   sandboxPermissionsDescription,
   validateEscalationArgs,
+  workspaceReadOnlyMarker,
 } from '@deepseek-ai/dsh-sandbox'
 import type { EscalationApprover, EscalationOutcome, SandboxEscalationErrorCode } from '@deepseek-ai/dsh-sandbox'
 import { escalationDisplayReason } from '../src/locales.ts'
@@ -80,6 +82,27 @@ describe('the model-facing markers', () => {
   it('the hint marker names the family subject', () => {
     expect(escalationHintMarker('command')).toContain('retry this exact command once with sandbox_permissions')
     expect(escalationHintMarker('operation')).toContain('retry this exact operation once with sandbox_permissions')
+  })
+})
+
+describe('sandboxDenialNotices', () => {
+  const facts = { mode: 'workspace-write' as const, denied: false, workspaceReadOnly: true }
+  const hint = escalationHintMarker('command')
+
+  it('orders the denial, the read-only workspace and the hint, and is silent without a reason', () => {
+    expect(sandboxDenialNotices({ ...facts, denied: true }, false, ['danger-full-access']))
+      .toEqual([sandboxDenialMarker('workspace-write'), workspaceReadOnlyMarker(), hint])
+    expect(sandboxDenialNotices(facts, true, ['danger-full-access'])).toEqual([workspaceReadOnlyMarker(), hint])
+    expect(sandboxDenialNotices(facts, true, [])).toEqual([workspaceReadOnlyMarker()])
+    expect(sandboxDenialNotices(facts, false, ['danger-full-access'])).toEqual([])
+    expect(sandboxDenialNotices({ mode: 'workspace-write', denied: false }, true, ['danger-full-access'])).toEqual([])
+    expect(sandboxDenialNotices(undefined, true, ['danger-full-access'])).toEqual([])
+  })
+
+  it('the read-only workspace notice warns about earlier effects and names the repair', () => {
+    expect(workspaceReadOnlyMarker()).toMatch(/^\[sandbox: [^\n\]]+\]$/)
+    expect(workspaceReadOnlyMarker()).toContain('may already have taken effect')
+    expect(workspaceReadOnlyMarker()).toContain('diagnose-windows-sandbox-acl')
   })
 })
 

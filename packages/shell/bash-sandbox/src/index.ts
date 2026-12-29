@@ -127,7 +127,7 @@ export class SandboxBashExecutor extends LocalBashExecutor {
         ...result,
         sandbox: {
           mode,
-          denied: classifyDenial(result, denialSignatures),
+          denied: classifyDenial(result, denialSignatures, workspaceReadOnly),
           enforcement,
           ...workspaceReadOnly === undefined ? {} : { workspaceReadOnly },
         },
@@ -177,7 +177,7 @@ export class SandboxBashExecutor extends LocalBashExecutor {
         : classifyRunnerFailure(proc.exitCode, stderr, facts.runnerFailureRules) !== undefined
       proc.sandbox = {
         mode: facts.mode,
-        denied: !runnerFailed && matchesSignature(proc.exitCode, stderr, facts.denialSignatures),
+        denied: !runnerFailed && matchesSignature(proc.exitCode, stderr, facts.denialSignatures, facts.workspaceReadOnly),
         enforcement: facts.enforcement,
         ...(runnerFailed ? { runnerFailed } : {}),
         ...facts.workspaceReadOnly === undefined ? {} : { workspaceReadOnly: facts.workspaceReadOnly },

@@ -140,5 +140,7 @@ describe('shared diagnostic status and matching rules', () => {
     [1, 'ordinary output', false],
   ] as const)('matches selected denial signatures only on failed exits (%s,%s)', (code, stderr, expected) => {
     expect(matchesSignature(code, stderr, ['permission denied'])).toBe(expected)
+    // Accepting success changes only the zero exit.
+    expect(matchesSignature(code, stderr, ['permission denied'], true)).toBe(expected || code === 0)
   })
 })

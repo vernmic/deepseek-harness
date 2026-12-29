@@ -158,6 +158,11 @@ describe.skipIf(!isWin32 || !pwshAvailable())('pwsh-sandbox real ACL confinement
     expect(denied.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'partial', workspaceReadOnly: true })
     expect(existsSync(join(modifyOnly, 'new.txt'))).toBe(false)
 
+    // A later statement succeeds, so PowerShell exits zero after the refused write.
+    const masked = await run(executor, executor.resolve({ ...write, command: `${write.command}; 'finished'` }))
+    expect(masked.exitCode).toBe(0)
+    expect(masked.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'partial', workspaceReadOnly: true })
+
     const background = await executor.execute({ ...executor.resolve(write), onExpiry: 'none' })
     await background.done
     expect(background.sandbox).toEqual({ mode: 'workspace-write', denied: true, enforcement: 'partial', workspaceReadOnly: true })
@@ -167,5 +172,17 @@ describe.skipIf(!isWin32 || !pwshAvailable())('pwsh-sandbox real ACL confinement
     expect(granted.exitCode, `stderr: ${granted.stderr.text}`).toBe(0)
     expect(granted.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: 'partial' })
     expect(existsSync(join(modifyOnly, 'new.txt'))).toBe(true)
+
+    // The write grant outlives the right to change it: an incomplete older grant is refused but still works.
+    icacls('/remove:d', '*S-1-1-0')
+    icacls('/grant:r', `${user}:(OI)(CI)(M)`)
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LocalSandboxProvider, {})
+      expect(await ctx.sandbox.confine(['cmd'], { ...policy, mode: 'workspace-write' })).not.toHaveProperty('workspaceReadOnly')
+      const runner = (await ctx.sandbox.confine(['cmd', '/c', 'echo ok>standing.txt'], { ...policy, mode: 'workspace-write' })).argv
+      expect(spawnSync(runner[0] as string, runner.slice(1), { cwd: modifyOnly }).status).toBe(0)
+      expect(existsSync(join(modifyOnly, 'standing.txt'))).toBe(true)
+    } finally { await ctx.fiber.dispose() }
   }, 60_000)
 })

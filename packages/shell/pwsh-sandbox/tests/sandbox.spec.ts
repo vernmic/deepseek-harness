@@ -161,11 +161,31 @@ describe('helpers (pure)', () => {
       expect(matchesSignature(1, 'clean', ['access is denied'])).toBe(false)
       expect(matchesSignature(0, 'access is denied', ['access is denied'])).toBe(false)
       expect(matchesSignature(null, 'access is denied', ['access is denied'])).toBe(false)
+      expect(matchesSignature(0, 'access is denied', ['access is denied'], true)).toBe(true)
+      expect(matchesSignature(0, 'clean', ['access is denied'], true)).toBe(false)
+      expect(matchesSignature(null, 'access is denied', ['access is denied'], true)).toBe(false)
     })
   })
 })
 
 describe('SandboxPwshExecutor asynchronous confinement', () => {
+  it.each([[true, true], [undefined, false]] as const)('with workspaceReadOnly %s, a zero exit with a denial on stderr is denied: %s', async (workspaceReadOnly, denied) => {
+    const { ctx, executor } = await setup(() => ({
+      ...passthrough([process.execPath, '-e', "console.error('Permission denied')"]),
+      denialSignatures: ['permission denied'],
+      ...workspaceReadOnly === undefined ? {} : { workspaceReadOnly },
+    }))
+    try {
+      const spec = executor.resolve({ command: 'ignored' })
+      const result = await run(executor, spec)
+      expect(result.exitCode).toBe(0)
+      expect(result.sandbox?.denied).toBe(denied)
+      const background = await start(executor, spec)
+      await background.done
+      expect(background.sandbox?.denied).toBe(denied)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('reports a workspace the provider could not make writable on foreground and background results', async () => {
     const { ctx, executor } = await setup(() => ({ ...passthrough([process.execPath, '-e', '']), workspaceReadOnly: true }))
     try {

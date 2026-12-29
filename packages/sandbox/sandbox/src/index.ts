@@ -18,6 +18,7 @@ export {
   approveEscalation,
   escalationHintMarker,
   sandboxDenialMarker,
+  sandboxDenialNotices,
   sandboxPermissionsDescription,
   validateEscalationArgs,
   workspaceReadOnlyMarker,
@@ -29,6 +30,7 @@ export type {
   EscalationOutcome,
   EscalationRequest,
   EscalationSchemaFields,
+  SandboxDenialFacts,
   SandboxEscalationErrorCode,
 } from './escalation.ts'
 export { canonicalPath, workspaceWritableRoots, writableRoots, SandboxInvalidRootError } from './roots.ts'
