@@ -1,0 +1,11 @@
+version: 1
+scenario: windows-read-only-workspace
+profile: headless
+composition: partial-landlock
+recording: authored
+header:
+  class: sandbox
+platform: posix
+permission: workspace-write
+environment:
+  DSH_SNAPSHOT_READ_ONLY_WORKSPACE: '1'
